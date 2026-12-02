@@ -1,5 +1,10 @@
-import { _decorator, Component, Node, ScrollView, UITransform, instantiate, Prefab, Vec2, warn } from 'cc';
+import { _decorator, Component, Enum, Node, ScrollView, UITransform, instantiate, Prefab, Vec2, warn } from 'cc';
 const { ccclass, property } = _decorator;
+
+export enum VirtualGridListCreateMode {
+    Reuse = 0,
+    CreateAll = 1,
+}
 
 /**
  * 分组列表里的一行。
@@ -33,6 +38,9 @@ export class VirtualGridList extends Component {
 
     @property(Prefab)
     cellPrefab: Prefab = null!;
+
+    @property({ type: Enum(VirtualGridListCreateMode), tooltip: '复用：只创建可见项；全部创建：为每项保留独立节点' })
+    public createMode: VirtualGridListCreateMode = VirtualGridListCreateMode.Reuse;
 
     /**
      * 分组标题行模板。
@@ -88,6 +96,7 @@ export class VirtualGridList extends Component {
     private _dataCount: number = 0;
     private _columnCount: number = 1;
     private _onUpdateItem: ((item: Node, index: number) => void) | null = null;
+    private _initVersion: number = 0;
 
     private _startIndex: number = -1;
     private _endIndex: number = -1;
@@ -258,12 +267,14 @@ export class VirtualGridList extends Component {
      * 多次调用时会完整清空旧节点，保证数据与视图一致
      */
     public init(count: number, onUpdateItem: (item: Node, index: number) => void) {
+        const version = ++this._initVersion;
 
         // 同一个列表实例在「普通 / 分组」模式之间切换时，先把另一套在用的节点回收掉
         this.exitGroupedMode();
 
         //隐藏节点会导致未onload就执行，故延迟一帧
         this.scheduleOnce(() => {
+            if (version !== this._initVersion) return;
             this._dataCount = count;
             this._onUpdateItem = onUpdateItem;
 
@@ -282,6 +293,7 @@ export class VirtualGridList extends Component {
 
             // deferred forced refresh after layout
             this.scheduleOnce(() => {
+                if (version !== this._initVersion) return;
                 // 外层 updateLayout 已经刷新过可见 cell（_startIndex 已写入）时不再强制刷新，
                 // 否则同一批 cell 会被重复回调 onUpdateItem，业务侧的 setData 会执行两次
                 if (this._startIndex >= 0 && this.isScrollViewReady()) {
@@ -305,6 +317,7 @@ export class VirtualGridList extends Component {
             if (this._firstInit) {
                 this._firstInit = false;
                 this.scheduleOnce(() => {
+                    if (version !== this._initVersion) return;
                     if (this._requestedScrollIndex < 0) {
                         this.scrollToTop();
                     }
@@ -328,6 +341,7 @@ export class VirtualGridList extends Component {
         entries: readonly VirtualGridEntry[],
         onUpdateEntry: (node: Node, entry: VirtualGridEntry, rowIndex: number) => void,
     ): void {
+        const version = ++this._initVersion;
         // 从普通模式切过来时，把普通 cell 也回收掉
         this._recycleAllCells();
         this.recycleAllEntryCells();
@@ -348,6 +362,7 @@ export class VirtualGridList extends Component {
 
         // 和 init 一样延迟一帧：节点未激活时 ScrollView 还没 onLoad
         this.scheduleOnce(() => {
+            if (version !== this._initVersion) return;
             this._entries = entries.slice();
             this.recycleAllEntryCells();
             this._entryStartIndex = -1;
@@ -360,11 +375,13 @@ export class VirtualGridList extends Component {
             this.updateGroupedLayout();
 
             this.scheduleOnce(() => {
-                this._forceUpdate = true;
+                if (version !== this._initVersion) return;
                 if (!this.isScrollViewReady()) {
                     this._pendingGroupRefresh = true;
                     return;
                 }
+                // content 尺寸变化后 ScrollView 可能校正偏移；偏移没变时 refreshEntries 会自行跳过。
+                if (this._entryStartIndex < 0) this._forceUpdate = true;
                 this.refreshEntries();
             });
         }, 0);
@@ -540,14 +557,18 @@ export class VirtualGridList extends Component {
         if (this._grouped) {
             if (!this._onUpdateEntry) return;
             this._entryInUse.forEach((node, index) => {
-                this._onUpdateEntry!(node, this._entries[index], index);
+                if (index >= this._entryStartIndex && index <= this._entryEndIndex) {
+                    this._onUpdateEntry!(node, this._entries[index], index);
+                }
             });
             return;
         }
 
         if (!this._onUpdateItem) return;
         this._cellsInUse.forEach((node, index) => {
-            this._onUpdateItem!(node, index);
+            if (index >= this._startIndex && index <= this._endIndex) {
+                this._onUpdateItem!(node, index);
+            }
         });
     }
 
@@ -661,15 +682,19 @@ export class VirtualGridList extends Component {
     }
 
     private _updateVisibleItems(forceDataRefresh: boolean = false) {
-        // 1. 回收超出范围的节点
-        this._cellsInUse.forEach((node, index) => {
-            if (index < this._startIndex || index > this._endIndex || index >= this._dataCount) {
-                this._recycleCell(index, node);
-            }
-        });
+        const createAll = this.createMode === VirtualGridListCreateMode.CreateAll;
+        // 全部创建模式保留每个索引对应的节点，滚动时不回收。
+        if (!createAll) {
+            this._cellsInUse.forEach((node, index) => {
+                if (index < this._startIndex || index > this._endIndex || index >= this._dataCount) {
+                    this._recycleCell(index, node);
+                }
+            });
+        }
 
-        // 2. 创建 / 复用 / 更新节点
-        for (let i = this._startIndex; i <= this._endIndex; i++) {
+        // 首次补齐所有节点；之后滚动只处理可见范围。
+        const populateAll = createAll && this._cellsInUse.size !== this._dataCount;
+        for (let i = populateAll ? 0 : this._startIndex; i <= (populateAll ? this._dataCount - 1 : this._endIndex); i++) {
             if (i < 0 || i >= this._dataCount) continue;
 
             let node = this._cellsInUse.get(i);
@@ -832,15 +857,18 @@ export class VirtualGridList extends Component {
         this._entryStartIndex = startIndex;
         this._entryEndIndex = endIndex;
 
-        // 回收离开可视区的节点
-        this._entryInUse.forEach((node, index) => {
-            if (index < startIndex || index > endIndex || index >= this._entries.length) {
-                this.recycleEntry(index, node);
-            }
-        });
+        const createAll = this.createMode === VirtualGridListCreateMode.CreateAll;
+        if (!createAll) {
+            this._entryInUse.forEach((node, index) => {
+                if (index < startIndex || index > endIndex || index >= this._entries.length) {
+                    this.recycleEntry(index, node);
+                }
+            });
+        }
 
-        // 创建 / 复用可见行
-        for (let i = startIndex; i <= endIndex; i++) {
+        // 首次补齐所有行；之后滚动只处理可见范围。
+        const populateAll = createAll && this._entryInUse.size !== this._entries.length;
+        for (let i = populateAll ? 0 : startIndex; i <= (populateAll ? this._entries.length - 1 : endIndex); i++) {
             if (i < 0 || i >= this._entries.length) continue;
 
             let node = this._entryInUse.get(i);

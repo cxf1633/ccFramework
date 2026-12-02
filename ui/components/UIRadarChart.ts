@@ -9,6 +9,9 @@ const { ccclass, property, requireComponent, executeInEditMode, playOnFocus } = 
  * 只负责绘制数据区域本身，外层网格、轴线和文字由业务节点用切图和 Label 摆放。
  * 传入数值的顺序与轴顺序一一对应：配置了 axisNodes 时按节点顺序，
  * 否则第一个数值指向 startAngle 方向，其余按顺时针依次排列。
+ *
+ * 顶点圆点是可选功能：showVertexDots 默认关闭，关闭/未配置 vertexDotNodes 时完全跳过，
+ * 绘制结果与旧版一致，其它共用 framework 的项目无需做任何配置。
  */
 @ccclass("UIRadarChart")
 @requireComponent(Graphics)
@@ -74,6 +77,24 @@ export class UIRadarChart extends Component {
     @property({ tooltip: "每次显示时重播动画：节点由隐藏变为显示时，把当前数值从中心重新展开一遍" })
     replayOnEnable: boolean = true;
 
+    /**
+     * 顶点圆点开关（默认关闭）。关闭时圆点相关逻辑一行都不执行，
+     * 绘制结果与加这个功能之前完全一致，其它项目无需配置任何东西。
+     * 开启后会把 vertexDotNodes 依次摆到各轴**当前数据顶点**上，并跟随数值动画一起移动。
+     */
+    @property({ tooltip: "顶点圆点开关：开启后把下面的圆点节点摆到当前数据顶点（跟随数值动画）；关闭时行为与旧版完全一致" })
+    showVertexDots: boolean = false;
+
+    /**
+     * 各轴顶点圆点节点，按下标与 axisNodes / setValues 的数值一一对应。
+     * 节点可以挂在任意父节点下（组件用世界坐标摆放，不受挂载层级影响，挂成 axisNode 的子节点也可以）。
+     * 留空、数量不足或某个下标无效时只跳过对应轴，**不影响多边形本身的绘制**；
+     * 多余的圆点会被隐藏，避免停留在上一次的位置。
+     * 注意：不要把 axisNodes 里的定位节点复用成圆点节点，否则会移动「满格顶点」基准。
+     */
+    @property({ type: [Node], tooltip: "顶点圆点节点：按下标与 axisNodes 对应，可挂任意父节点；留空/不足只跳过对应轴" })
+    vertexDotNodes: Node[] = [];
+
     /** 是否在编辑器里按 previewValues 预览数据区域，方便美术调颜色和发光参数 */
     @property({ tooltip: "编辑器预览开关：开启后按下面的预览数值画出数据区域，只影响编辑器，不影响运行时" })
     previewInEditor: boolean = true;
@@ -104,6 +125,9 @@ export class UIRadarChart extends Component {
     private readonly localPoint: Vec3 = new Vec3();
     /** 中心节点坐标换算用的临时向量 */
     private readonly centerLocalPoint: Vec3 = new Vec3();
+    /** 顶点圆点换算用的临时向量：组件本地坐标 → 世界坐标 */
+    private readonly dotLocalPoint: Vec3 = new Vec3();
+    private readonly dotWorldPoint: Vec3 = new Vec3();
     /** 编辑器预览参数指纹，用于判断是否需要重绘 */
     private previewSignature: string = "";
 
@@ -185,6 +209,7 @@ export class UIRadarChart extends Component {
         this.toValues.length = 0;
         this.animProgress = 1;
         this.graphics?.clear();
+        this.hideVertexDots();
     }
 
     protected update(dt: number): void {
@@ -220,6 +245,8 @@ export class UIRadarChart extends Component {
             this.fillColor.toHEX(), this.strokeColor.toHEX(), this.glowColor.toHEX(),
             this.strokeWidth, this.glowWidth, this.glowLayers,
             this.radius, this.startAngle,
+            // 编辑器里切换圆点开关也要触发一次重绘（开关关闭时圆点状态由 clear/hideVertexDots 收尾）
+            this.showVertexDots ? "dots" : "-",
         ].join("|");
         if (signature === this.previewSignature) {
             return;
@@ -240,12 +267,15 @@ export class UIRadarChart extends Component {
 
         this.graphics.clear();
         if (this.axisCount < 3) {
+            this.hideVertexDots();
             return;
         }
 
         // 数值过小时多边形会塌成一个点，直接不画，避免中心出现杂点
         const points = this.calcPoints();
         const center = this.calcCenter();
+        // 在早退之前同步圆点：数值全为 0 时圆点也会一起收回中心，不留在上一次的位置
+        this.syncVertexDots(points);
         if (points.every((point) => Vec2.distance(point, center) < 1)) {
             return;
         }
@@ -364,6 +394,49 @@ export class UIRadarChart extends Component {
             this.graphics.lineTo(points[i].x, points[i].y);
         }
         this.graphics.close();
+    }
+
+    /**
+     * 把圆点摆到当前数据顶点；开关关闭或未配置节点时直接返回，
+     * 不改动任何节点、也不参与 Graphics 绘制，因此不影响原有功能。
+     *
+     * calcPoints 给出的是**组件所在节点坐标系**下的 Vec2，而圆点可以挂在任意父节点下
+     * （例如 axisNode 的子节点），两者坐标系不同；这里统一换算成世界坐标后用
+     * setWorldPosition 摆放，避免父子层级导致的偏移。
+     * redraw 在动画期间每帧调用，所以圆点会跟着数值过渡一起移动。
+     */
+    private syncVertexDots(points: ReadonlyArray<Vec2>): void {
+        if (!this.showVertexDots || this.vertexDotNodes.length === 0 || !this.uiTransform) {
+            return;
+        }
+
+        this.vertexDotNodes.forEach((dot, index) => {
+            if (!dot?.isValid) {
+                return;
+            }
+            const point = points[index];
+            if (!point) {
+                // 圆点比轴多：隐藏多余的，避免停留在上一次的位置
+                dot.active = false;
+                return;
+            }
+            this.uiTransform.convertToWorldSpaceAR(
+                this.dotLocalPoint.set(point.x, point.y, 0), this.dotWorldPoint);
+            dot.setWorldPosition(this.dotWorldPoint);
+            dot.active = true;
+        });
+    }
+
+    /** 隐藏全部顶点圆点；开关关闭时不做任何事 */
+    private hideVertexDots(): void {
+        if (!this.showVertexDots) {
+            return;
+        }
+        this.vertexDotNodes.forEach((dot) => {
+            if (dot?.isValid) {
+                dot.active = false;
+            }
+        });
     }
 
     /** 检查轴定位节点是否有遗漏 */

@@ -243,8 +243,8 @@ export class NumberFormatUtils {
      *
      * 规则：
      * - 数字部分（含小数点）最多 5 个字符，即「整数位 + 小数位」最多 4 位；整数位少就用小数补齐；
-     * - 数值能被当前精度精确表示时，裁掉补出来的 0、不出现小数点（990000 -> "99万"）；
-     *   有非零尾数被截掉时必须保留完整小数位（999001 -> "99.90万"）；
+     * - 小数位全为 0 时不出现小数点（990000 -> "99万"、990001 -> "99万"）；
+     *   有非零尾数被截掉且显示出来的小数位含非零数字时保留完整小数位（999001 -> "99.90万"）；
      * - 原数值最多 5 位整数，超过才启用单位；单位取「缩放后整数位不超过 4 位」的最小单位；
      * - 默认向下截断；`decimalPlaces` 显式传入时改为固定小数位。
      *
@@ -324,9 +324,16 @@ export class NumberFormatUtils {
         const hasTruncatedTail = isFloor && product - floored > 1e-6;
         const displayValue = isFloor ? floored / factor : value;
         let text = displayValue.toFixed(decimalPlaces);
-        if (options.trimTrailingZeros !== false && !hasTruncatedTail && text.indexOf(".") >= 0) {
-            // 只裁剪小数部分末尾的 0；没有小数点时不处理，否则 "10000" 会被裁成 "1"
-            text = text.replace(/0+$/, "").replace(/\.$/, "");
+        if (options.trimTrailingZeros !== false && text.indexOf(".") >= 0) {
+            if (!hasTruncatedTail) {
+                // 无截断尾数：裁掉补出来的 0；没有小数点时不处理，否则 "10000" 会被裁成 "1"
+                text = text.replace(/0+$/, "").replace(/\.$/, "");
+            } else if (/^\d+\.0+$/.test(text)) {
+                // 有非零尾数被截掉，但按当前精度显示出来的小数位全是 0（如 990001/1e4 = 99.00）：
+                // 规则要求「小数位全为 0 时不出现小数点」，否则会显示成 "99.00万"。
+                // 注意只匹配纯 0 小数，"99.90" 这类含非零数字的精度位仍要保留完整位数。
+                text = text.replace(/\.0+$/, "");
+            }
         }
         return options.european ? text.replace(".", ",") : text;
     }

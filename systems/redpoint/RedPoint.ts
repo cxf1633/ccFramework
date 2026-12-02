@@ -23,6 +23,9 @@ export class RedPoint extends Component {
     @property(Label)
     private numLabel: Label = null!;
 
+    @property(Node)
+    private smallRed: Node = null!;
+
     @property({ type: Enum(RedPointType), tooltip: "消息类型；外部驱动时保持 None" })
     redPointType: RedPointType = RedPointType.None;
 
@@ -31,12 +34,13 @@ export class RedPoint extends Component {
 
     /** 当前显示的数量（外部驱动时用于重新启用后保持） */
     private _count: number = 0;
+    private _hasUnread = false;
 
     protected onEnable(): void {
 
         // 无类型：不做管理器订阅，完全由外部 setCount 驱动
         if (this.redPointType === RedPointType.None) {
-            this.applyCount(this._count);
+            this.applyCount(this._count, this._hasUnread);
             return;
         }
 
@@ -56,12 +60,12 @@ export class RedPoint extends Component {
      * 无类型设置接口（供外部调用）
      *
      * 不依赖 redPointType、也不经过 RedPointManager，直接按数量显示：
-     * 0 隐藏，1~99 显示数字，超过 99 显示 99+。
+     * 0 且有未读消息时显示小红点，1~99 显示数字，超过 99 显示 99+。
      * 组件配置了 redPointType 时，管理器的下一次刷新会覆盖这里设置的值。
      */
-    public setCount(count: number): void {
+    public setCount(count: number, hasUnread: boolean = false): void {
 
-        this.applyCount(Math.max(0, Math.floor(count || 0)));
+        this.applyCount(Math.max(0, Math.floor(count || 0)), hasUnread);
     }
 
     /**
@@ -77,7 +81,8 @@ export class RedPoint extends Component {
      */
     public refresh(): void {
 
-        this.applyCount(RedPointManager.getInstance().getRedPointCount(this.redPointType));
+        const manager = RedPointManager.getInstance();
+        this.applyCount(manager.getRedPointCount(this.redPointType), manager.hasUnread(this.redPointType));
     }
 
     /**
@@ -97,20 +102,24 @@ export class RedPoint extends Component {
             return;
         }
 
-        this.applyCount(data.count);
+        this.applyCount(data.count, data.hasUnread);
     }
 
     /**
      * 应用红点数量
      */
-    private applyCount(count: number): void {
+    private applyCount(count: number, hasUnread: boolean = false): void {
 
         this._count = count;
+        this._hasUnread = hasUnread;
 
         const show = count > 0;
 
         if (this.redIcon) {
             this.redIcon.active = show;
+        }
+        if (this.smallRed) {
+            this.smallRed.active = !show && hasUnread;
         }
 
         // redPoint 预制体里数字节点和红点底板是平级节点，数量为 0 时两个节点都要隐藏

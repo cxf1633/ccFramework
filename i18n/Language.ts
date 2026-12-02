@@ -6,7 +6,7 @@ import { LanguagePack } from "./LanguagePack";
 export class LanguageManager extends Singleton {
     private _languages: string[] = this.createLanguageList();
     private readonly _languagePack: LanguagePack = new LanguagePack();
-    private readonly _defaultLanguage: string = LanguageDefine.enus;
+    private readonly _defaultLanguage: string = LanguageDefine.zhcn;
     private languageReadyPromise: Promise<void> = Promise.resolve();
 
     public get languages(): string[] {

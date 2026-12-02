@@ -24,4 +24,8 @@ export enum RedPointType {
     CenterRoom = 102,
     // 消息中心 · 系统分类有新消息
     CenterSystem = 103,
+    // 消息中心 · 所有分类的红点总数
+    CenterTotal = 104,
+    // 牌桌消息按钮 · 待处理审核申请（俱乐部 + 房间）
+    AuditMessage = 105,
 }

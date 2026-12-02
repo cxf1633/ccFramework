@@ -16,6 +16,7 @@ export interface RedPointUpdateData {
     type: RedPointType;
     /** 当前红点数量 */
     count: number;
+    hasUnread: boolean;
 }
 
 /**
@@ -38,6 +39,7 @@ export class RedPointManager {
      * 红点数据
      */
     private _redPointMap: Map<RedPointType, number> = new Map();
+    private _unreadMap: Map<RedPointType, boolean> = new Map();
 
     private constructor() {
         this.init();
@@ -56,6 +58,7 @@ export class RedPointManager {
             }
 
             this._redPointMap.set(Number(key), 0);
+            this._unreadMap.set(Number(key), false);
         }
     }
 
@@ -71,9 +74,39 @@ export class RedPointManager {
 
         this._redPointMap.set(type, count);
 
+        if (type >= RedPointType.CenterHall && type <= RedPointType.CenterSystem) {
+            const total = this.getRedPointCount(RedPointType.CenterHall)
+                + this.getRedPointCount(RedPointType.CenterClub)
+                + this.getRedPointCount(RedPointType.CenterRoom)
+                + this.getRedPointCount(RedPointType.CenterSystem);
+            this._redPointMap.set(RedPointType.CenterTotal, total);
+        }
+
         if (emit) {
             this._emit(type);
+            if (type >= RedPointType.CenterHall && type <= RedPointType.CenterSystem) {
+                this._emit(RedPointType.CenterTotal);
+            }
         }
+    }
+
+    setHasUnread(type: RedPointType, hasUnread: boolean, emit: boolean = true): void {
+        this._unreadMap.set(type, hasUnread);
+        if (type >= RedPointType.CenterHall && type <= RedPointType.CenterSystem) {
+            this._unreadMap.set(RedPointType.CenterTotal,
+                this.hasUnread(RedPointType.CenterHall) || this.hasUnread(RedPointType.CenterClub)
+                || this.hasUnread(RedPointType.CenterRoom) || this.hasUnread(RedPointType.CenterSystem));
+        }
+        if (emit) {
+            this._emit(type);
+            if (type >= RedPointType.CenterHall && type <= RedPointType.CenterSystem) {
+                this._emit(RedPointType.CenterTotal);
+            }
+        }
+    }
+
+    hasUnread(type: RedPointType): boolean {
+        return this._unreadMap.get(type) || false;
     }
 
     /**
@@ -129,7 +162,7 @@ export class RedPointManager {
 
         this._redPointMap.forEach((count, type) => {
 
-            if (type === RedPointType.None) {
+            if (type === RedPointType.None || type === RedPointType.CenterTotal) {
                 return;
             }
 
@@ -146,6 +179,7 @@ export class RedPointManager {
 
         this._redPointMap.forEach((v, k) => {
             this._redPointMap.set(k, 0);
+            this._unreadMap.set(k, false);
         });
 
         this._emitAll();
@@ -159,6 +193,7 @@ export class RedPointManager {
         const data: RedPointUpdateData = {
             type,
             count: this.getRedPointCount(type),
+            hasUnread: this.hasUnread(type),
         };
 
         message.dispatchMessage(RED_POINT_UPDATE_EVENT, data);

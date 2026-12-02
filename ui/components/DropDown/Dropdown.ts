@@ -55,10 +55,10 @@ export class Dropdown extends Component {
     @property({ type: Label, tooltip: '下拉框主按钮上的 Label 组件，用于显示当前选中的选项文字' })
     public label: Label | null = null;
 
-    @property({ type: Node, tooltip: '下拉列表的根节点，切换下拉时会控制其 active 属性来显示/隐藏' })
+    @property({ type: Node, tooltip: '下拉列表根节点，负责显示、隐藏和跟随按钮定位' })
     public list: Node | null = null;
 
-    @property({ type: Node, tooltip: '列表项内容的父节点，动态生成的选项 Item 会添加到此节点下' })
+    @property({ type: Node, tooltip: '选项容器，动态生成的 Item 放在这里，尺寸按选项计算' })
     public content: Node | null = null;
 
     @property({ type: Node, tooltip: '列表项模板（支持从层级拖入节点，或从资源拖入预制体，运行时克隆使用）' })
@@ -213,13 +213,13 @@ export class Dropdown extends Component {
         this.ensureItems();
 
         // List 只是个背景图节点：先按 Item 的尺寸打底（宽度自动跟随 Item）
-        this.fitListToItem();
+        this.fitContentToItem();
 
         this.ensureContentLayout();
 
         // 再按实际生成出来的子节点算一遍面板尺寸：不能只指望 Layout 的 CONTAINER 自适应
         // （它没生效时 List 会一直停在一个 Item 的大小，后面的边界判断就全废了）
-        this.fitListToContent();
+        this.fitContentToChildren();
 
         // 用最终尺寸排一次子节点，保证同一帧里 Item 就已经排好，不会先闪一下重叠
         this.refreshContentLayout();
@@ -293,26 +293,23 @@ export class Dropdown extends Component {
             return;
         }
 
-        this.fitListToContent();
+        this.fitContentToChildren();
         this.refreshContentLayout();
         this.layoutListPosition();
     }
 
     // ============================================================
-    // List 尺寸
+    // content 尺寸
     // ============================================================
 
     /**
-     * 用 Item 的尺寸给 List 打底，List 节点上只需要摆一张背景图，不用手工去对尺寸：
-     * - 宽度：直接取 Item 的宽度，改 Item 模板 List 就自动跟着变；
-     * - 高度：先设成一个 Item 的高度，紧接着由 content 上的纵向 Layout（CONTAINER）
-     *   撑开到「所有 Item + 分割线」的总高，所以最终大小就是整列 Item 的大小。
+     * 用 Item 的尺寸给 content 打底；实际选项生成后再计算最终尺寸。
      * 尺寸优先取已经生成出来的 Item 克隆体，没有时退回 Item 模板。
      */
-    private fitListToItem(): void {
-        const listTransform = this.list?.getComponent(UITransform);
+    private fitContentToItem(): void {
+        const contentTransform = this.content?.getComponent(UITransform);
 
-        if (!listTransform) {
+        if (!contentTransform) {
             return;
         }
 
@@ -331,7 +328,7 @@ export class Dropdown extends Component {
             return;
         }
 
-        listTransform.setContentSize(itemTransform.contentSize);
+        contentTransform.setContentSize(itemTransform.contentSize);
     }
 
     /**
@@ -339,25 +336,19 @@ export class Dropdown extends Component {
      *
      * 为什么不直接依赖 content 上那个 Layout 的 CONTAINER 自适应：
      * 那个结果取决于 Layout 是否 enabled / enabledInHierarchy、resizeMode 有没有被改成别的，
-     * 只要有一条不满足，List 就会一直停在「一个 Item 的大小」。实测就是这样：
-     * 8 个 Item、List 还是 150x60 —— List 尺寸不对，后面「有没有超出屏幕、要不要翻到上方」的判断就全部失效。
+     * 只要有一条不满足，content 就会一直停在「一个 Item 的大小」。
      * 这里自己累加，跟 Layout 的配置解耦。
-     *
-     * List 和 content 不是同一个节点时两边都写一遍：List 是背景，尺寸要跟内容一致，
-     * Layout 在 content 上算出来的容器大小也才不会和背景对不上。
      */
-    private fitListToContent(): void {
-        const list = this.list;
+    private fitContentToChildren(): void {
+        const content = this.content;
 
-        if (!list) {
+        if (!content) {
             return;
         }
 
-        const listTransform = list.getComponent(UITransform);
-        const content = this.content ?? list;
         const contentTransform = content.getComponent(UITransform);
 
-        if (!listTransform || !contentTransform) {
+        if (!contentTransform) {
             return;
         }
 
@@ -388,7 +379,7 @@ export class Dropdown extends Component {
             count++;
         }
 
-        // 一个子节点都没有（还没生成 Item）时保留 fitListToItem 打的基础尺寸
+        // 一个子节点都没有时保留 Item 的基础尺寸
         if (count === 0) {
             return;
         }
@@ -401,11 +392,7 @@ export class Dropdown extends Component {
         const finalWidth = width + paddingH;
         const finalHeight = height + spacingY * (count - 1) + paddingV;
 
-        listTransform.setContentSize(finalWidth, finalHeight);
-
-        if (content !== list) {
-            contentTransform.setContentSize(finalWidth, finalHeight);
-        }
+        contentTransform.setContentSize(finalWidth, finalHeight);
     }
 
     // ============================================================
@@ -704,7 +691,7 @@ export class Dropdown extends Component {
         }
 
         // 数量变了 List 高矮就变了：先重算面板尺寸，再用最终尺寸排一次子节点
-        this.fitListToContent();
+        this.fitContentToChildren();
         this.refreshContentLayout();
 
         // 重新生成过 Item，选中状态（selectNode / 文字颜色）要跟着当前选中项刷一遍
@@ -765,7 +752,7 @@ export class Dropdown extends Component {
      * 把 List 摆到「当前 Dropdown 节点最底部再往下 listGap」的位置，水平按 Dropdown 居中对齐。
      *
      * 分两步，两步的坐标系不一样，别混：
-     * 1) 世界坐标对齐：取「Dropdown 自身框的底边中点」当目标点、取「List 自身框的顶边中点」当参照点，
+     * 1) 世界坐标对齐：取「Dropdown 自身框的底边中点」当目标点、取「List 视口的顶边中点」当参照点，
      *    两个世界坐标点都换算到 List 父节点的局部坐标里求差值再平移。
      *    对齐结果只取决于世界坐标，所以 List 挂在哪个父节点下、Dropdown 嵌套多深、父级有没有缩放都不影响，
      *    List / Dropdown 自己的锚点是什么也都能摆对。
@@ -775,8 +762,7 @@ export class Dropdown extends Component {
      *
      * 多个 Dropdown 共用同一个 List 时，每展开哪个就摆到哪个下面。
      *
-     * 方向选择：默认摆在下方；下方放不下（List 底边越过界面下边界）就翻到上方，
-     * 上方也放不下（List 比可用空间还高）才退回下方，交给 clampListIntoView 贴住边界。
+     * 方向选择：默认摆在下方；List 视口越界时翻到上方，再按可见范围修正。
      */
     private layoutListPosition(): void {
         const list = this.list;
@@ -796,16 +782,16 @@ export class Dropdown extends Component {
 
         const dropdownTransform = this.node.getComponent(UITransform);
         const listTransform = list.getComponent(UITransform);
+        const content = this.content;
+        const contentTransform = content?.getComponent(UITransform);
 
-        if (!dropdownTransform || !listTransform) {
-            this.logLayout('摆放跳过：Dropdown 或 List 上没有 UITransform');
+        if (!dropdownTransform || !listTransform || !contentTransform) {
+            this.logLayout('摆放跳过：Dropdown、List 或 content 上没有 UITransform');
             return;
         }
 
         const boundary = this.getVisibleWorldRect();
         const beforeY = list.position.y;
-        const content = this.content ?? list;
-        const contentTransform = content.getComponent(UITransform);
         const layout = this._contentLayout;
 
         // 第 1 步：默认摆下方
@@ -836,7 +822,7 @@ export class Dropdown extends Component {
             + ` 边界Y=${boundary ? `[${boundary.yMin.toFixed(1)}, ${boundary.yMax.toFixed(1)}]` : '未找到 Canvas（不做边界适配）'}`
             + ` 边界修正=${corrected ? `(${corrected.x.toFixed(1)}, ${corrected.y.toFixed(1)})` : '未执行'}`
             + ` | content=${content.name}${content === list ? '(=List)' : content.isChildOf(list) ? '(在List下)' : '(不在List下!)'}`
-            + ` content尺寸=${contentTransform ? `${contentTransform.width}x${contentTransform.height.toFixed(0)}` : '无UITransform'}`
+            + ` content尺寸=${contentTransform.width}x${contentTransform.height.toFixed(0)}`
             + ` content子节点=${content.children.length} List子节点=${list.children.length}`
             + ` Layout=${layout ? `在${layout.node.name} type=${layout.type} resize=${layout.resizeMode} enabled=${layout.enabled} inHierarchy=${layout.enabledInHierarchy}` : '无（未挂上）'}`
             + ` | List组件=[${this.getComponentNames(list)}]`
@@ -904,7 +890,7 @@ export class Dropdown extends Component {
         );
     }
 
-    /** List 自身框在世界坐标下的上边界（top = true）或下边界（top = false） */
+    /** List 视口在世界坐标下的上边界（top = true）或下边界（top = false） */
     private getListBoxWorldY(transform: UITransform, top: boolean): number {
         return this.getSelfBoxWorldPoint(transform, 0.5, top ? 1 : 0).y;
     }
@@ -936,7 +922,7 @@ export class Dropdown extends Component {
             return null;
         }
 
-        // List 自身框在世界坐标下的两个角（只算自己，不含子节点）
+        // 滚动内容可能高于可见视口，越界判断只看 List 视口
         const min = this.getSelfBoxWorldPoint(listTransform, 0, 0);
         const max = this.getSelfBoxWorldPoint(listTransform, 1, 1);
 

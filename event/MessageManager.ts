@@ -11,6 +11,8 @@ export interface MessageProtocol {
     sub?: number;
     /** 路由名模式的服务端推送名（如 dz002_gameStart），只用于日志。 */
     pushName?: string;
+    /** 不展示这个推送到日志 */
+    noShow?: boolean;
 }
 
 interface MessageListenerEntry {
@@ -94,12 +96,15 @@ export class MessageManager {
     public dispatchMessage(messageType: string, message: any = null, protocol?: MessageProtocol): void {
         const entries = this.listeners.get(messageType);
 
-        // Logger.netLog("[事件消息]", messageType, message);
-        // 日志前缀：协议号模式打主/子协议号，路由名模式打服务端推送名，都没有就不打
-        const protocolText = protocol && protocol.main != null && protocol.sub != null
-            ? `${protocol.main}/${protocol.sub} `
-            : (protocol?.pushName ? `${protocol.pushName} ` : '');
-        Logger.netLogWithColor(LogColor.Green, `[事件消息] ${protocolText}${messageType}`, ...(message == null ? [] : [JSON.stringify(message)]));
+        // 是否打印这个推送到控制台
+        if(!protocol?.noShow){
+            // Logger.netLog("[事件消息]", messageType, message);
+            // 日志前缀：协议号模式打主/子协议号，路由名模式打服务端推送名，都没有就不打
+            const protocolText = protocol && protocol.main != null && protocol.sub != null
+                ? `${protocol.main}/${protocol.sub} `
+                : (protocol?.pushName ? `${protocol.pushName} ` : '');
+            Logger.netLogWithColor(LogColor.Green, `[事件消息] ${protocolText}${messageType}`, ...(message == null ? [] : [JSON.stringify(message)]));
+        }
 
         if (entries && entries.length > 0) {
             entries.slice().forEach((entry) => {
