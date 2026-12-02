@@ -36,6 +36,9 @@ export class UIToggleGroup extends Component {
     @property({ type: UIToggle, tooltip: "默认选中的 Toggle，留空则选第一个" })
     public defaultToggle: UIToggle | null = null;
 
+    @property({ tooltip: "初始化时选中默认 Toggle；取消勾选则全部不选中" })
+    public selectOnLoad: boolean = true;
+
     @property({ type: [Node], tooltip: "Panel 节点列表，按下标与 Toggle 一一对应（一对一映射）" })
     public panels: Node[] = [];
 
@@ -50,9 +53,11 @@ export class UIToggleGroup extends Component {
     protected onLoad(): void {
         this.toggles.forEach((toggle) => toggle?.setGroup(this));
 
-        const defaultToggle = this.getDefaultToggle();
+        const defaultToggle = this.selectOnLoad ? this.getDefaultToggle() : null;
         if (defaultToggle) {
             this.select(defaultToggle);
+        } else {
+            this.clearSelection();
         }
     }
 
@@ -88,6 +93,13 @@ export class UIToggleGroup extends Component {
 
     public getSelected(): UIToggle | null {
         return this.selectedToggle;
+    }
+
+    /** 清空选中状态，同时隐藏本组关联的全部面板。 */
+    public clearSelection(): void {
+        this.selectedToggle = null;
+        this.toggles.forEach((toggle) => toggle?.setSelectedFromGroup(false));
+        this.refreshPanels();
     }
 
     /** 同步刷新 Toggle 根节点布局及选中背景的 Widget 对齐。 */
