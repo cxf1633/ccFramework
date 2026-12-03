@@ -39,6 +39,9 @@ export class UIToggleGroup extends Component {
     @property({ tooltip: "初始化时选中默认 Toggle；取消勾选则全部不选中" })
     public selectOnLoad: boolean = true;
 
+    @property({ tooltip: "允许再次点击已选中的 Toggle，取消选中并隐藏全部 Panel" })
+    public allowSwitchOff: boolean = false;
+
     @property({ type: [Node], tooltip: "Panel 节点列表，按下标与 Toggle 一一对应（一对一映射）" })
     public panels: Node[] = [];
 
@@ -81,6 +84,11 @@ export class UIToggleGroup extends Component {
 
     public select(toggle: UIToggle): void {
         if (this.toggles.indexOf(toggle) < 0) {
+            return;
+        }
+
+        if (this.allowSwitchOff && this.selectedToggle === toggle) {
+            this.clearSelection();
             return;
         }
 
