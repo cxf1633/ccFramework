@@ -221,7 +221,10 @@ export class UIBase extends Component {
             if (node) return node;
         }
 
-        return this.node.getChildByPath(name);
+        const node = this.node.getChildByPath(name);
+        if (node) return node;
+
+        console.warn(`[UIBase] node not found: ${name}`);
     }
 
     public isLongMobile(): boolean {
